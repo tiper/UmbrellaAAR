@@ -699,7 +699,12 @@ pluginManagement {
   the modules takes the library's if it reaches the library first.
 - **Files that cannot be merged fail the build.** These are merged:
   - `AndroidManifest.xml` goes through ManifestMerger2 in one pass, consumer first. A conflict fails
-    with `Manifest merge failed:` and the merger's errors, which name the module.
+    with `Manifest merge failed:` and the merger's errors and warnings, which name the module.
+    Each merged module counts as a library, as it would for a consumer. From AGP 9.6 the merger
+    ignores `tools:` merge directives in a library's manifest, such as `tools:replace` or
+    `tools:node="remove"`, except `tools:node` on `<uses-permission>`. So a module can no longer
+    override what another module declares. Put the directive in the umbrella module's own manifest,
+    or the app's, which outranks every module it merges.
   - `R.txt` (by symbol), `public.txt` and `baseline-prof.txt` (by line) are de-duplicated.
   - `proguard.txt` (and `.pro` files at the AAR root) are concatenated, along with the rule files a
     JVM module carries in `META-INF/proguard/`. Those stop working inside `classes.jar`, so they move

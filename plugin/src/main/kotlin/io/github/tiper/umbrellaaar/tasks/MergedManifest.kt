@@ -7,6 +7,7 @@ import com.android.manifmerger.ManifestProvider
 import com.android.manifmerger.ManifestSystemProperty.Document.PACKAGE
 import com.android.manifmerger.MergingReport.MergedManifestKind.MERGED
 import com.android.manifmerger.MergingReport.Record.Severity.ERROR
+import com.android.manifmerger.MergingReport.Record.Severity.WARNING
 import com.android.utils.ILogger
 import java.io.File
 import org.gradle.api.GradleException
@@ -43,10 +44,12 @@ internal fun mergeManifests(into: File, libraries: List<Pair<String, File>>, pac
 
         when {
             report.result.isError -> {
-                val errors = report.loggingRecords
-                    .filter { it.severity == ERROR }
+                // Warnings too, as stock prints them: from AGP 9.6 the one that says a library's
+                // tools:replace was ignored is the only explanation of the conflict that follows.
+                val records = report.loggingRecords
+                    .filter { it.severity == ERROR || it.severity == WARNING }
                     .joinToString("\n") { it.message }
-                throw GradleException("Manifest merge failed:\n$errors")
+                throw GradleException("Manifest merge failed:\n$records")
             }
 
             else -> {

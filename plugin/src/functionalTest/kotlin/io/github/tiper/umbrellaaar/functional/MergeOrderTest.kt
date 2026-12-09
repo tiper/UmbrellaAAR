@@ -4,6 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 
 /**
  * A consumer gives a module priority over what it depends on, and among the rest goes by who was
@@ -83,6 +85,7 @@ class MergeOrderTest {
 
     @Test
     fun `tools replace on a dependency's entry takes the dependent's value, as in stock`() = fixture {
+        assumeFalse("AGP ${Toolchain.current.agp} ignores tools: directives in libraries", Toolchain.current.librariesIgnoreToolsDirectives)
         val base = overriddenBase()
         val zeta = androidLibrary("zeta") {
             replacing(base)
@@ -94,6 +97,27 @@ class MergeOrderTest {
 
         parity.assertMatchesStock()
         assertTrue(parity.umbrella.release.apk.manifest.any { "\"zeta\"" in it }, "${parity.umbrella.release.apk.manifest}")
+    }
+
+    @Test
+    fun `where AGP ignores a library's tools replace, the conflict it resolved fails, as in stock`() = fixture {
+        assumeTrue("AGP ${Toolchain.current.agp} still applies tools: directives in libraries", Toolchain.current.librariesIgnoreToolsDirectives)
+        val base = overriddenBase()
+        val zeta = androidLibrary("zeta") {
+            replacing(base)
+            api(base)
+        }
+        val umbrella = androidUmbrella { export(zeta) }
+        val conflict = "Attribute activity#${base.namespace}.BaseActivity@screenOrientation value=(landscape) from ["
+        val ignored = "is ignored; library manifests cannot use tools: merge directives"
+
+        val ours = gradleFails(umbrella.publishTask())
+        val stock = stockConsumer(umbrella).apply { usesEverythingIn(umbrella) }.assembleFails()
+
+        listOf(ours, stock).forEach { build ->
+            build.assertLogged(conflict)
+            build.assertLogged(ignored)
+        }
     }
 
     @Test
@@ -250,7 +274,8 @@ class MergeOrderTest {
         val base = overriddenBase()
         base.string("shared", "from base")
         val zeta = androidLibrary("zeta") {
-            replacing(base)
+            // From AGP 9.6 only the umbrella's own manifest may resolve the conflict this sets up.
+            if (!Toolchain.current.librariesIgnoreToolsDirectives) replacing(base)
             string("shared", "from zeta")
             api(base)
         }
