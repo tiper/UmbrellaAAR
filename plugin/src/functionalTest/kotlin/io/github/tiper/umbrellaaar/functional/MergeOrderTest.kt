@@ -43,13 +43,18 @@ class MergeOrderTest {
     }
 
     /** A manifest over [base]'s, that removes what it declares, replaces its values, or both. */
-    private fun AndroidLibrary.overriding(base: AndroidLibrary, removes: Boolean = false, replaces: Boolean = false) = file(
+    private fun AndroidLibrary.overriding(
+        base: AndroidLibrary,
+        removes: Boolean = false,
+        replaces: Boolean = false,
+        orientation: String = "landscape",
+    ) = file(
         "src/main/AndroidManifest.xml",
         listOfNotNull(
             """    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />""".takeIf { removes },
             "    <application>",
             """        <service android:name="${base.namespace}.BaseService" tools:node="remove" />""".takeIf { removes },
-            """        <activity android:name="${base.namespace}.BaseActivity" android:screenOrientation="landscape" tools:replace="android:screenOrientation" />""".takeIf { replaces },
+            """        <activity android:name="${base.namespace}.BaseActivity" android:screenOrientation="$orientation" tools:replace="android:screenOrientation" />""".takeIf { replaces },
             """        <meta-data android:name="m.value" android:value="zeta" tools:replace="android:value" />""".takeIf { replaces },
             "    </application>",
         ).joinToString(
@@ -265,7 +270,7 @@ class MergeOrderTest {
         val umbrella = androidUmbrella {
             string("shared", "from the umbrella")
             // Settles zeta against base, which from AGP 9.6 zeta's own tools:replace no longer does.
-            overriding(base, removes = true, replaces = true)
+            overriding(base, removes = true, replaces = true, orientation = "reverseLandscape")
             export(zeta)
         }
 
@@ -274,7 +279,10 @@ class MergeOrderTest {
         assertTrue("from the umbrella" in aar.text("res/values/values.xml").orEmpty(), "${aar.entries}")
         assertTrue(aar.entries.filter { it.endsWith("-values.xml") }.none { "shared" in aar.text(it).orEmpty() }, "A module's declaration survived")
         assertTrue("android.permission.CAMERA" in aar.manifest.removedPermissions, "Expected the umbrella's removal in:\n${aar.manifest.text}")
-        assertTrue("landscape" in aar.manifest.text && "portrait" !in aar.manifest.text, "Expected the umbrella's value in:\n${aar.manifest.text}")
+        assertTrue(
+            "\"reverseLandscape\"" in aar.manifest.text && listOf("\"landscape\"", "\"portrait\"").none { it in aar.manifest.text },
+            "Expected the umbrella's value over zeta's and base's in:\n${aar.manifest.text}",
+        )
     }
 
     @Test
