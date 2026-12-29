@@ -41,15 +41,16 @@ internal fun mergeManifests(into: File, libraries: List<Pair<String, File>>, pac
                 }
             }
             .merge()
+        // Logged as AGP logs them, whether or not the merge then fails. Not through report.log(),
+        // which also builds the whole blame trail of the merge only to log it at debug.
+        report.loggingRecords.filter { it.severity == WARNING }.forEach { logger.warn(it.toString()) }
 
         when {
             report.result.isError -> {
-                // Warnings too, as stock prints them: from AGP 9.6 the one that says a library's
-                // tools:replace was ignored is the only explanation of the conflict that follows.
-                val records = report.loggingRecords
-                    .filter { it.severity == ERROR || it.severity == WARNING }
+                val errors = report.loggingRecords
+                    .filter { it.severity == ERROR }
                     .joinToString("\n") { it.message }
-                throw GradleException("Manifest merge failed:\n$records")
+                throw GradleException("Manifest merge failed:\n$errors")
             }
 
             else -> {

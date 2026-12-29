@@ -4,8 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeFalse
-import org.junit.Assume.assumeTrue
+import org.gradle.testkit.runner.TaskOutcome.FAILED
 
 /**
  * A consumer gives a module priority over what it depends on, and among the rest goes by who was
@@ -43,29 +42,26 @@ class MergeOrderTest {
         )
     }
 
-    private fun AndroidLibrary.removing(base: AndroidLibrary) = file(
+    /** A manifest over [base]'s, that removes what it declares, replaces its values, or both. */
+    private fun AndroidLibrary.overriding(base: AndroidLibrary, removes: Boolean = false, replaces: Boolean = false) = file(
         "src/main/AndroidManifest.xml",
-        """
-        <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-            <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
-            <application>
-                <service android:name="${base.namespace}.BaseService" tools:node="remove" />
-            </application>
-        </manifest>
-        """.trimIndent(),
+        listOfNotNull(
+            """    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />""".takeIf { removes },
+            "    <application>",
+            """        <service android:name="${base.namespace}.BaseService" tools:node="remove" />""".takeIf { removes },
+            """        <activity android:name="${base.namespace}.BaseActivity" android:screenOrientation="landscape" tools:replace="android:screenOrientation" />""".takeIf { replaces },
+            """        <meta-data android:name="m.value" android:value="zeta" tools:replace="android:value" />""".takeIf { replaces },
+            "    </application>",
+        ).joinToString(
+            separator = "\n",
+            prefix = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" xmlns:tools=\"http://schemas.android.com/tools\">\n",
+            postfix = "\n</manifest>",
+        ),
     )
 
-    private fun AndroidLibrary.replacing(base: AndroidLibrary) = file(
-        "src/main/AndroidManifest.xml",
-        """
-        <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-            <application>
-                <activity android:name="${base.namespace}.BaseActivity" android:screenOrientation="landscape" tools:replace="android:screenOrientation" />
-                <meta-data android:name="m.value" android:value="zeta" tools:replace="android:value" />
-            </application>
-        </manifest>
-        """.trimIndent(),
-    )
+    private fun AndroidLibrary.removing(base: AndroidLibrary) = overriding(base, removes = true)
+
+    private fun AndroidLibrary.replacing(base: AndroidLibrary) = overriding(base, replaces = true)
 
     @Test
     fun `what a module removes from its dependency's manifest stays out, as in stock`() = fixture {
@@ -84,8 +80,7 @@ class MergeOrderTest {
     }
 
     @Test
-    fun `tools replace on a dependency's entry takes the dependent's value, as in stock`() = fixture {
-        assumeFalse("AGP ${Toolchain.current.agp} ignores tools: directives in libraries", Toolchain.current.librariesIgnoreToolsDirectives)
+    fun `tools replace on a dependency's entry ends as it does in stock`() = fixture {
         val base = overriddenBase()
         val zeta = androidLibrary("zeta") {
             replacing(base)
@@ -93,30 +88,19 @@ class MergeOrderTest {
         }
         val umbrella = androidUmbrella { export(zeta) }
 
-        val parity = parity(umbrella)
+        val stock = stockConsumer(umbrella).apply { usesEverythingIn(umbrella) }.assembleRelease()
 
-        parity.assertMatchesStock()
-        assertTrue(parity.umbrella.release.apk.manifest.any { "\"zeta\"" in it }, "${parity.umbrella.release.apk.manifest}")
-    }
-
-    @Test
-    fun `where AGP ignores a library's tools replace, the conflict it resolved fails, as in stock`() = fixture {
-        assumeTrue("AGP ${Toolchain.current.agp} still applies tools: directives in libraries", Toolchain.current.librariesIgnoreToolsDirectives)
-        val base = overriddenBase()
-        val zeta = androidLibrary("zeta") {
-            replacing(base)
-            api(base)
-        }
-        val umbrella = androidUmbrella { export(zeta) }
-        val conflict = "Attribute activity#${base.namespace}.BaseActivity@screenOrientation value=(landscape) from ["
-        val ignored = "is ignored; library manifests cannot use tools: merge directives"
-
-        val ours = gradleFails(umbrella.publishTask())
-        val stock = stockConsumer(umbrella).apply { usesEverythingIn(umbrella) }.assembleFails()
-
-        listOf(ours, stock).forEach { build ->
-            build.assertLogged(conflict)
-            build.assertLogged(ignored)
+        if (stock.outcome(":app:processReleaseMainManifest") == FAILED) {
+            // From AGP 9.6 a library's tools: directives are ignored, so the conflict this one settled stands.
+            val ours = gradleFails(umbrella.publishTask())
+            listOf(stock, ours).forEach { build ->
+                build.assertLogged("Attribute activity#${base.namespace}.BaseActivity@screenOrientation value=(landscape) from [")
+                build.assertLogged("is ignored; library manifests cannot use tools: merge directives")
+            }
+        } else {
+            val parity = parity(umbrella)
+            parity.assertMatchesStock()
+            assertTrue(parity.umbrella.release.apk.manifest.any { "\"zeta\"" in it }, "${parity.umbrella.release.apk.manifest}")
         }
     }
 
@@ -274,14 +258,14 @@ class MergeOrderTest {
         val base = overriddenBase()
         base.string("shared", "from base")
         val zeta = androidLibrary("zeta") {
-            // From AGP 9.6 only the umbrella's own manifest may resolve the conflict this sets up.
-            if (!Toolchain.current.librariesIgnoreToolsDirectives) replacing(base)
+            replacing(base)
             string("shared", "from zeta")
             api(base)
         }
         val umbrella = androidUmbrella {
             string("shared", "from the umbrella")
-            removing(base)
+            // Settles zeta against base, which from AGP 9.6 zeta's own tools:replace no longer does.
+            overriding(base, removes = true, replaces = true)
             export(zeta)
         }
 
@@ -290,6 +274,7 @@ class MergeOrderTest {
         assertTrue("from the umbrella" in aar.text("res/values/values.xml").orEmpty(), "${aar.entries}")
         assertTrue(aar.entries.filter { it.endsWith("-values.xml") }.none { "shared" in aar.text(it).orEmpty() }, "A module's declaration survived")
         assertTrue("android.permission.CAMERA" in aar.manifest.removedPermissions, "Expected the umbrella's removal in:\n${aar.manifest.text}")
+        assertTrue("landscape" in aar.manifest.text && "portrait" !in aar.manifest.text, "Expected the umbrella's value in:\n${aar.manifest.text}")
     }
 
     @Test

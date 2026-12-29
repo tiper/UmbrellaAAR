@@ -74,6 +74,12 @@ internal class Consumer(
         return Build(runner(dir, arrayOf(":app:assembleRelease")).buildAndFail())
     }
 
+    /** Runs `assembleRelease` whether or not it succeeds, for a test that lets stock decide. */
+    fun assembleRelease(): Build {
+        write()
+        return Build(runner(dir, arrayOf(":app:assembleRelease")).run())
+    }
+
     private fun snapshot(variant: String) = ConsumerBuild(
         apk = Apk(checkNotNull(dir.resolve("app/build/outputs/apk/$variant").listFiles { file -> file.extension == "apk" }?.singleOrNull()) { "$variant has no single APK in $dir" }),
         rClasses = RClasses(dir.resolve("app/build/intermediates/compile_and_runtime_r_class_jar/$variant/process${variant.capitalized}Resources/R.jar")),
