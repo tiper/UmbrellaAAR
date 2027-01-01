@@ -7,6 +7,7 @@ import com.android.manifmerger.ManifestProvider
 import com.android.manifmerger.ManifestSystemProperty.Document.PACKAGE
 import com.android.manifmerger.MergingReport.MergedManifestKind.MERGED
 import com.android.manifmerger.MergingReport.Record.Severity.ERROR
+import com.android.manifmerger.MergingReport.Record.Severity.WARNING
 import com.android.utils.ILogger
 import java.io.File
 import org.gradle.api.GradleException
@@ -40,6 +41,9 @@ internal fun mergeManifests(into: File, libraries: List<Pair<String, File>>, pac
                 }
             }
             .merge()
+        // Logged as AGP logs them, whether or not the merge then fails. Not through report.log(),
+        // which also builds the whole blame trail of the merge only to log it at debug.
+        report.loggingRecords.filter { it.severity == WARNING }.forEach { logger.warn(it.toString()) }
 
         when {
             report.result.isError -> {
